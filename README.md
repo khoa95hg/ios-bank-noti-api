@@ -4,6 +4,8 @@ Giải pháp xây dựng API cá nhân hoàn toàn miễn phí trên nền tản
 
 [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/khoa95hg/ios-bank-noti-api)
 
+> **Lưu ý phạm vi:** Hiện tại mình đang làm và test chuẩn trên thông báo của **ACB ONE**. Anh em hoàn toàn có thể dựa theo cấu trúc và luồng xử lý này để tự phát triển mở rộng cho **tất cả các ngân hàng khác** hoặc ví điện tử như **MoMo**, **ZaloPay**...
+
 ---
 
 ## 1. Kiến Trúc & Cơ Chế Hoạt Động
@@ -19,7 +21,17 @@ Giải pháp xây dựng API cá nhân hoàn toàn miễn phí trên nền tản
 
 ---
 
-## 2. Cấu Trúc Mã Nguồn
+## 2. Mở Rộng Cho Ngân Hàng Khác & Ví Điện Tử (MoMo, ZaloPay...)
+
+Vì mỗi ngân hàng và ví điện tử có mẫu câu thông báo biến động số dư khác nhau, bạn có thể mở rộng thêm dễ dàng theo các bước sau:
+
+1. **Chọn ứng dụng nguồn trong iPhone Shortcuts:** Ở bước tạo *Automation* > **Notification**, chọn thêm hoặc đổi sang ứng dụng ngân hàng khác (VCB, MB, Techcombank, BIDV...) hoặc **MoMo**, **ZaloPay**, vẫn đẩy nội dung thông báo qua trường `rawText` tới `POST /api/transactions`.
+2. **Bổ sung quy tắc parse trong `src/index.js`:** Viết thêm các mẫu *regex* hoặc hàm phân tích riêng cho từng định dạng thông báo (ví dụ cách hiển thị tiền vào/ra, mốc thời gian, lời dẫn nội dung giao dịch) và chuẩn hóa đầu ra về thống nhất `IN` / `OUT`.
+3. **Tận dụng sẵn lớp lưu trữ & chống trùng:** Bảng `transactions` trong D1 và cơ chế tạo `transactionNumber` (MD5) có thể dùng chung cho nhiều nguồn giao dịch mà không cần đổi hạ tầng.
+
+---
+
+## 3. Cấu Trúc Mã Nguồn
 
 ```text
 ├── README.md
