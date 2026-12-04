@@ -1,206 +1,308 @@
-async function md5Hex(text) {
-  const data = new TextEncoder().encode(text);
-  const hashBuffer = await crypto.subtle.digest("MD5", data);
-  return [...new Uint8Array(hashBuffer)]
-    .map((b) => b.toString(16).padStart(2, "0"))
+let schemaInitialized = false;
+
+async function ensureSchema(db) {
+  if (schemaInitialized) return;
+  await db.batch([
+    db.prepare(`
+      CREATE TABLE IF NOT EXISTS transactions (
+        transaction_number TEXT PRIMARY KEY,
+        amount REAL NOT NULL,
+        description TEXT NOT NULL,
+        transaction_date TEXT NOT NULL,
+        tx_type TEXT NOT NULL CHECK (tx_type IN ('IN', 'OUT')),
+        created_at TEXT NOT NULL DEFAULT (datetime('now'))
+      )
+    `),
+    db.prepare(`CREATE INDEX IF NOT EXISTS idx_created_at ON transactions(created_at DESC)`)
+  ]);
+  schemaInitialized = true;
+}
+
+function jsonResponse(payload, status = 200) {
+  return new Response(JSON.stringify(payload, null, 2), {
+    status,
+    headers: {
+      "Content-Type": "application/json; charset=utf-8",
+      "Access-Control-Allow-Origin": "*",
+      "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+      "Access-Control-Allow-Headers": "Content-Type, X-API-Key, Authorization"
+    }
+  });
+}
+
+function getVietnamIsoNow() {
+  const now = new Date();
+  const vnTime = new Date(now.getTime() + 7 * 60 * 60 * 1000);
+  return vnTime.toISOString().replace("Z", "+07:00");
+}
+
+function md5(input) {
+  const bytes = new TextEncoder().encode(input);
+  const words = [];
+  for (let i = 0; i < bytes.length; i += 4) {
+    words.push(
+      (bytes[i] || 0) |
+        ((bytes[i + 1] || 0) << 8) |
+        ((bytes[i + 2] || 0) << 16) |
+        ((bytes[i + 3] || 0) << 24)
+    );
+  }
+  const bitLen = bytes.length * 8;
+  words[bitLen >> 5] |= 0x80 << (bitLen % 32);
+  words[(((bitLen + 64) >>> 9) << 4) + 14] = bitLen;
+
+  let a = 0x67452301;
+  let b = 0xefcdab89;
+  let c = 0x98badcfe;
+  let d = 0x10325476;
+
+  const s = [
+    7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22,
+    5, 9, 14, 20, 5, 9, 14, 20, 5, 9, 14, 20, 5, 9, 14, 20,
+    4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23,
+    6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21
+  ];
+  const k = Array.from({ length: 64 }, (_, i) =>
+    Math.floor(Math.abs(Math.sin(i + 1)) * 0x100000000) >>> 0
+  );
+
+  const rotl = (x, n) => ((x << n) | (x >>> (32 - n))) >>> 0;
+
+  for (let i = 0; i < words.length; i += 16) {
+    let aa = a;
+    let bb = b;
+    let cc = c;
+    let dd = d;
+
+    for (let j = 0; j < 64; j++) {
+      let f, g;
+      if (j < 16) {
+        f = (b & c) | (~b & d);
+        g = j;
+      } else if (j < 32) {
+        f = (d & b) | (~d & c);
+        g = (5 * j + 1) % 16;
+      } else if (j < 48) {
+        f = b ^ c ^ d;
+        g = (3 * j + 5) % 16;
+      } else {
+        f = c ^ (b | ~d);
+        g = (7 * j) % 16;
+      }
+      const temp = d;
+      d = c;
+      c = b;
+      b = (b + rotl((a + f + k[j] + (words[i + g] >>> 0)) >>> 0, s[j])) >>> 0;
+      a = temp;
+    }
+
+    a = (a + aa) >>> 0;
+    b = (b + bb) >>> 0;
+    c = (c + cc) >>> 0;
+    d = (d + dd) >>> 0;
+  }
+
+  return [a, b, c, d]
+    .map((n) =>
+      [0, 8, 16, 24]
+        .map((shift) => ((n >>> shift) & 0xff).toString(16).padStart(2, "0"))
+        .join("")
+    )
     .join("");
 }
 
-function nowIsoOffset(hours = 7) {
-  const now = new Date(Date.now() + hours * 3600 * 1000);
-  const iso = now.toISOString().slice(0, 19);
-  const sign = hours >= 0 ? "+" : "-";
-  const pad = String(Math.abs(hours)).padStart(2, "0");
-  return `${iso}${sign}${pad}:00`;
-}
+function isAuthorized(request, url, env) {
+  const expected = (env.BANK_API_KEY || "").trim();
+  if (!expected) return { ok: false, reason: "missing_api_key_config" };
 
-function formatCurrentVnDateTime() {
-  const now = new Date(Date.now() + 7 * 3600 * 1000);
-  const dd = String(now.getUTCDate()).padStart(2, "0");
-  const mm = String(now.getUTCMonth() + 1).padStart(2, "0");
-  const yyyy = now.getUTCFullYear();
-  const hh = String(now.getUTCHours()).padStart(2, "0");
-  const min = String(now.getUTCMinutes()).padStart(2, "0");
-  const ss = String(now.getUTCSeconds()).padStart(2, "0");
-  return `${dd}/${mm}/${yyyy} ${hh}:${min}:${ss}`;
-}
+  const headerKey = request.headers.get("X-API-Key") || "";
+  const authHeader = request.headers.get("Authorization") || "";
+  const bearerKey = authHeader.toLowerCase().startsWith("bearer ")
+    ? authHeader.slice(7).trim()
+    : "";
+  const queryKey = url.searchParams.get("key") || url.searchParams.get("api_key") || "";
 
-function getApiKey(request, url) {
-  const queryKey = url.searchParams.get("key") || url.searchParams.get("api_key");
-  if (queryKey) return queryKey.trim();
-
-  const xKey = request.headers.get("X-API-Key");
-  if (xKey) return xKey.trim();
-
-  const auth = request.headers.get("Authorization");
-  if (auth && auth.toLowerCase().startsWith("bearer ")) {
-    return auth.slice(7).trim();
-  }
-  return null;
+  const provided = (headerKey || bearerKey || queryKey).trim();
+  return provided && provided === expected
+    ? { ok: true }
+    : { ok: false, reason: "unauthorized" };
 }
 
 function parseAcbNotification(rawText) {
-  const text = String(rawText || "").replace(/\r?\n/g, " ").trim();
+  const text = String(rawText || "").replace(/\s+/g, " ").trim();
+  if (!text) return null;
 
-  const amountMatch =
-    text.match(/\(\s*(?:VND|VNĐ)\s*\)\s*([+-])\s*([\d.,]+)/i) ||
-    text.match(/([+-])\s*([\d.,]+)\s*(?:VND|VNĐ|đ|d)?\b/i);
-
+  // Khop mau ACB: TK 6529871(VND) + 2,000 luc 22:19 01/12/2026. So du 74,611. GD: ...
+  const amountMatch = text.match(/\(\s*VND\s*\)\s*([+-])\s*([\d.,]+)/i);
   if (!amountMatch) return null;
 
-  const type = amountMatch[1] === "+" ? "IN" : "OUT";
-  const amount = Number(amountMatch[2].replace(/[.,]/g, ""));
-  if (!Number.isFinite(amount) || amount <= 0) return null;
+  const sign = amountMatch[1];
+  const numericAmount = Number(amountMatch[2].replace(/[^\d]/g, ""));
+  if (!Number.isFinite(numericAmount) || numericAmount <= 0) return null;
 
-  let transactionDate = "";
-  const timeFirst = text.match(/(\d{1,2}:\d{2}(?::\d{2})?)\s*(?:ngay\s*)?(\d{2}\/\d{2}\/\d{4})/i);
-  const dateFirst = text.match(/(\d{2}\/\d{2}\/\d{4})\s*(\d{1,2}:\d{2}(?::\d{2})?)/);
+  const type = sign === "+" ? "IN" : "OUT";
 
-  if (timeFirst) {
-    const t = timeFirst[1].length === 5 ? `${timeFirst[1]}:00` : timeFirst[1];
-    transactionDate = `${timeFirst[2]} ${t}`;
-  } else if (dateFirst) {
-    const t = dateFirst[2].length === 5 ? `${dateFirst[2]}:00` : dateFirst[2];
-    transactionDate = `${dateFirst[1]} ${t}`;
-  } else {
-    transactionDate = formatCurrentVnDateTime();
-  }
+  const dateMatch = text.match(/luc\s+(\d{1,2}:\d{2})(?::(\d{2}))?\s+(\d{2}\/\d{2}\/\d{4})/i);
+  const transactionDate = dateMatch
+    ? `${dateMatch[3]} ${dateMatch[1].padStart(5, "0")}:${dateMatch[2] || "00"}`
+    : getVietnamIsoNow();
 
-  let description = "";
-  const descMatch = text.match(/\b(?:GD|ND|Noi dung|Nội dung)\s*:\s*(.+)$/i);
-  if (descMatch) {
-    description = descMatch[1].trim();
-  } else {
-    const afterBalance = text.replace(/^.*?(?:So du|Số dư)[^.]*\.\s*/i, "").trim();
-    description = afterBalance && afterBalance !== text ? afterBalance : text;
-  }
+  const gdMatch = text.match(/GD:\s*(.+)$/i);
+  const description = gdMatch ? gdMatch[1].trim() : text;
 
-  return { amount, description, transactionDate, type };
+  const transactionNumber = md5(`${type}|${numericAmount}|${transactionDate}|${description}`);
+
+  return {
+    transactionNumber,
+    amount: numericAmount,
+    description,
+    transactionDate,
+    type
+  };
 }
 
 export default {
   async fetch(request, env) {
-    const url = new URL(request.url);
-    const apiKey = getApiKey(request, url);
+    if (request.method === "OPTIONS") {
+      return jsonResponse({ ok: true }, 200);
+    }
 
-    if (!env.BANK_API_KEY || apiKey !== env.BANK_API_KEY) {
-      return Response.json(
-        { codeStatus: 401, messageStatus: "unauthorized" },
-        { status: 401 }
+    const url = new URL(request.url);
+    const auth = isAuthorized(request, url, env);
+    if (!auth.ok) {
+      const status = auth.reason === "missing_api_key_config" ? 500 : 401;
+      return jsonResponse(
+        {
+          time: getVietnamIsoNow(),
+          codeStatus: status,
+          messageStatus: auth.reason
+        },
+        status
       );
     }
 
-    if (url.pathname === "/api/transactions" && request.method === "POST") {
-      let body;
-      try {
-        body = await request.json();
-      } catch {
-        return Response.json(
-          { codeStatus: 400, messageStatus: "invalid_json" },
-          { status: 400 }
-        );
-      }
+    if (!env.DB) {
+      return jsonResponse(
+        {
+          time: getVietnamIsoNow(),
+          codeStatus: 500,
+          messageStatus: "missing_db_binding"
+        },
+        500
+      );
+    }
 
-      let amount, description, transactionDate, type;
+    try {
+      await ensureSchema(env.DB);
 
-      if (body.rawText !== undefined) {
-        const parsed = parseAcbNotification(body.rawText);
+      if (url.pathname === "/api/transactions" && request.method === "POST") {
+        const body = await request.json().catch(() => ({}));
+        const rawText = body.rawText || body.text || body.notification || "";
+        const parsed = parseAcbNotification(rawText);
+
         if (!parsed) {
-          return Response.json(
+          return jsonResponse(
             {
+              time: getVietnamIsoNow(),
               codeStatus: 422,
               messageStatus: "unparseable_notification",
-              rawText: String(body.rawText),
+              rawText
             },
-            { status: 422 }
+            422
           );
         }
-        ({ amount, description, transactionDate, type } = parsed);
-      } else {
-        amount = Number(body.amount);
-        description = String(body.description || "").trim();
-        transactionDate = String(body.transactionDate || "").trim();
-        type = String(body.type || "").toUpperCase();
-      }
 
-      if (
-        !Number.isFinite(amount) ||
-        amount <= 0 ||
-        !description ||
-        !transactionDate ||
-        !["IN", "OUT"].includes(type)
-      ) {
-        return Response.json(
-          { codeStatus: 400, messageStatus: "invalid_payload" },
-          { status: 400 }
+        const transactionNumber = (body.transactionNumber || parsed.transactionNumber).trim();
+
+        const result = await env.DB.prepare(
+          `INSERT OR IGNORE INTO transactions (transaction_number, amount, description, transaction_date, tx_type)
+           VALUES (?, ?, ?, ?, ?)`
+        )
+          .bind(
+            transactionNumber,
+            parsed.amount,
+            parsed.description,
+            parsed.transactionDate,
+            parsed.type
+          )
+          .run();
+
+        const inserted = (result.meta?.changes || 0) > 0;
+        return jsonResponse(
+          {
+            time: getVietnamIsoNow(),
+            codeStatus: inserted ? 201 : 200,
+            messageStatus: inserted ? "created" : "duplicate_ignored",
+            data: {
+              transactionNumber,
+              amount: parsed.amount,
+              description: parsed.description,
+              transactionDate: parsed.transactionDate,
+              type: parsed.type
+            }
+          },
+          inserted ? 201 : 200
         );
       }
 
-      const txNumber =
-        body.transactionNumber ||
-        (await md5Hex(`${amount}|${description}|${transactionDate}|${type}`));
+      if (url.pathname === "/api/transactions" && request.method === "GET") {
+        const rawLimit = Number(url.searchParams.get("limit") || 10);
+        const limit = Number.isFinite(rawLimit)
+          ? Math.min(Math.max(Math.trunc(rawLimit), 1), 200)
+          : 10;
+        const typeFilter = (url.searchParams.get("type") || "").toUpperCase();
 
-      const createdAt = nowIsoOffset(7);
+        let query = `SELECT transaction_number, amount, description, transaction_date, tx_type
+                     FROM transactions`;
+        const params = [];
 
-      const res = await env.DB.prepare(
-        `INSERT OR IGNORE INTO transactions
-         (transaction_number, amount, description, transaction_date, tx_type, created_at)
-         VALUES (?, ?, ?, ?, ?, ?)`
-      )
-        .bind(txNumber, Math.round(amount), description, transactionDate, type, createdAt)
-        .run();
+        if (typeFilter === "IN" || typeFilter === "OUT") {
+          query += ` WHERE tx_type = ?`;
+          params.push(typeFilter);
+        }
 
-      const inserted = (res.meta?.changes || 0) > 0;
-      return Response.json(
-        {
-          codeStatus: inserted ? 201 : 200,
-          messageStatus: inserted ? "created" : "duplicate_ignored",
-          transactionNumber: txNumber,
-          parsed: { amount, description, transactionDate, type },
-        },
-        { status: inserted ? 201 : 200 }
-      );
-    }
+        query += ` ORDER BY created_at DESC LIMIT ?`;
+        params.push(limit);
 
-    if (url.pathname === "/api/transactions" && request.method === "GET") {
-      const limit = Math.min(Math.max(Number(url.searchParams.get("limit") || 10), 1), 200);
-      const typeFilter = url.searchParams.get("type")?.toUpperCase();
+        const { results } = await env.DB.prepare(query).bind(...params).all();
 
-      let stmt;
-      if (typeFilter === "IN" || typeFilter === "OUT") {
-        stmt = env.DB.prepare(
-          `SELECT transaction_number, amount, description, transaction_date, tx_type
-           FROM transactions
-           WHERE tx_type = ?
-           ORDER BY created_at DESC
-           LIMIT ?`
-        ).bind(typeFilter, limit);
-      } else {
-        stmt = env.DB.prepare(
-          `SELECT transaction_number, amount, description, transaction_date, tx_type
-           FROM transactions
-           ORDER BY created_at DESC
-           LIMIT ?`
-        ).bind(limit);
+        const data = (results || []).map((row) => ({
+          transactionNumber: row.transaction_number,
+          amount: row.amount,
+          description: row.description,
+          transactionDate: row.transaction_date,
+          type: row.tx_type
+        }));
+
+        return jsonResponse(
+          {
+            time: getVietnamIsoNow(),
+            codeStatus: 200,
+            messageStatus: "success",
+            data
+          },
+          200
+        );
       }
 
-      const { results } = await stmt.all();
-      const data = (results || []).map((r) => ({
-        transactionNumber: r.transaction_number,
-        amount: r.amount,
-        description: r.description,
-        transactionDate: r.transaction_date,
-        type: r.tx_type,
-      }));
-
-      return Response.json({
-        time: nowIsoOffset(7),
-        codeStatus: 200,
-        messageStatus: "success",
-        data,
-      });
+      return jsonResponse(
+        {
+          time: getVietnamIsoNow(),
+          codeStatus: 404,
+          messageStatus: "not_found"
+        },
+        404
+      );
+    } catch (err) {
+      return jsonResponse(
+        {
+          time: getVietnamIsoNow(),
+          codeStatus: 500,
+          messageStatus: "internal_error",
+          detail: err instanceof Error ? err.message : String(err)
+        },
+        500
+      );
     }
-
-    return Response.json({ codeStatus: 404, messageStatus: "not_found" }, { status: 404 });
-  },
+  }
 };
