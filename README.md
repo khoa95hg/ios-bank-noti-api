@@ -4,6 +4,8 @@ Giải pháp xây dựng API cá nhân hoàn toàn miễn phí trên nền tản
 
 [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/khoa95hg/ios-bank-noti-api)
 
+[![Hướng dẫn cài đăt Shortcuts cho iPhone](https://img.shields.io/badge/YouTube-H%C6%B0%E1%BB%9Bng%20d%E1%BA%ABn%20@khoa95hg-FF0000?style=for-the-badge&logo=youtube&logoColor=white)](https://www.youtube.com/@khoa95hg)
+
 > **Lưu ý phạm vi:** Hiện tại mã nguồn này được thiết kế và kiểm thử chuẩn thực tế trên mẫu thông báo của **ACB ONE**. Anh em hoàn toàn có thể dựa theo kiến trúc và luồng xử lý này để tùy biến, phát triển mở rộng cho **tất cả các ngân hàng khác** (Vietcombank, MB Bank, Techcombank, BIDV, TPBank...) hoặc **ví điện tử** (**MoMo**, **ZaloPay**...).
 
 ---
