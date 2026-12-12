@@ -4,6 +4,8 @@ Giải pháp xây dựng API cá nhân hoàn toàn miễn phí trên nền tản
 
 [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/khoa95hg/ios-bank-noti-api)
 
+[![Nhận Phím Tắt iOS](https://img.shields.io/badge/Nhận_Phím_Tắt_iOS-007AFF?style=for-the-badge&logo=apple&logoColor=white)](https://www.icloud.com/shortcuts/2aada5e0d0044376a72bfe3a7f8ca717)
+
 [![Hướng dẫn cài setup Shortcuts cho iPhone](https://img.shields.io/badge/H%C6%B0%E1%BB%9Bng%20d%E1%BA%ABn%20c%C3%A0i%20setup%20Shortcuts%20cho%20iPhone-FF0000?style=flat&logo=youtube&logoColor=white&labelColor=FF0000)](https://www.youtube.com/@KhoaHG)
 
 ---
